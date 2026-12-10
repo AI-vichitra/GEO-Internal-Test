@@ -1,8 +1,74 @@
 import re
+import unicodedata
 from typing import Dict, List, Any
 
 from dotenv import load_dotenv
 load_dotenv()
+
+# ---------------------------------------------------------------------------
+# Shared entity-matching helpers.
+#
+# Every brand / alias / competitor match in this module goes through these
+# three functions, so there is one single definition of "this name is
+# mentioned in this text". Previously different functions used inconsistent
+# re.escape()-without-\b regexes or raw str.find() calls, which caused false
+# positives (brand "Dove" matching inside "Dovetail", "Apple" matching
+# inside "pineapple") and relative-rank skew when a competitor name embedded
+# the brand name (e.g. "Nike" inside "Nike Golf").
+# ---------------------------------------------------------------------------
+
+_CURLY_QUOTES = {
+    '‘': "'", '’': "'", '‚': "'", '‛': "'",
+    '“': '"', '”': '"', '„': '"', '‟': '"',
+}
+
+
+def normalize(text):
+    """Lowercase, NFKC-normalize unicode, fold curly quotes/apostrophes to straight, collapse whitespace."""
+    if not text:
+        return ""
+    text = unicodedata.normalize('NFKC', text)
+    for curly, straight in _CURLY_QUOTES.items():
+        text = text.replace(curly, straight)
+    text = text.lower()
+    text = re.sub(r'\s+', ' ', text).strip()
+    return text
+
+
+def build_entity_pattern(name):
+    """
+    Compile a regex matching `name` as a whole entity: \\b-bounded,
+    case-insensitive, with internal spaces/hyphens treated as interchangeable
+    (e.g. "Coca Cola" also matches "Coca-Cola"). Returns None for an empty name.
+    """
+    normalized_name = normalize(name)
+    if not normalized_name:
+        return None
+
+    tokens = [t for t in re.split(r'[\s-]+', normalized_name) if t]
+    if not tokens:
+        return None
+
+    pattern_body = r'[\s-]+'.join(re.escape(t) for t in tokens)
+    return re.compile(r'\b' + pattern_body + r'\b', re.IGNORECASE)
+
+
+def entity_mentioned(text, name):
+    """Return True if `name` is mentioned as a whole entity (word-boundary match) in `text`."""
+    pattern = build_entity_pattern(name)
+    if not pattern or not text:
+        return False
+    return bool(pattern.search(normalize(text)))
+
+
+def first_mention_index(text, name):
+    """Return the index of the first whole-entity mention of `name` in `text`, or -1 if not found."""
+    pattern = build_entity_pattern(name)
+    if not pattern or not text:
+        return -1
+    match = pattern.search(normalize(text))
+    return match.start() if match else -1
+
 
 def calculate_scores(responses, brand_name, keywords=None, competitors=None, brand_aliases=None):
     """
@@ -14,10 +80,18 @@ def calculate_scores(responses, brand_name, keywords=None, competitors=None, bra
     
     scored_results = []
     
-    # Pre-compile alias patterns for performance
+    # Pre-compile alias patterns for performance.
+    # Aliases shorter than 3 characters are ignored (in addition to the
+    # empty/blank check): a 1-2 character alias (e.g. an abbreviation like
+    # "Co") is too likely to appear as a fragment of unrelated words even
+    # with \b boundaries, turning into a near-universal false positive.
     alias_patterns = []
     if brand_aliases:
-        alias_patterns = [re.compile(re.escape(alias.strip()), re.IGNORECASE) for alias in brand_aliases if alias and alias.strip()]
+        for alias in brand_aliases:
+            if alias and len(alias.strip()) >= 3:
+                pattern = build_entity_pattern(alias)
+                if pattern:
+                    alias_patterns.append(pattern)
     
     for response_data in responses:
         if response_data.get('error'):
@@ -35,8 +109,9 @@ def calculate_scores(responses, brand_name, keywords=None, competitors=None, bra
         # Check aliases if main brand was NOT found
         found_via_alias = False
         if mention_score == 0 and alias_patterns:
+            normalized_response_text = normalize(response_text)
             for pattern in alias_patterns:
-                if pattern.search(response_text):
+                if pattern.search(normalized_response_text):
                     found_via_alias = True
                     mention_score = 1
                     break
@@ -107,39 +182,52 @@ def calculate_relative_rank(response_text, brand_name, competitors):
     if not brand_name:
         return 0
 
-    text_lower = response_text.lower()
-    brand_lower = brand_name.lower()
+    brand_norm = normalize(brand_name)
 
-    # Find first occurrence of main brand
-    brand_index = text_lower.find(brand_lower)
+    # Find first occurrence of main brand (whole-entity, word-boundary match)
+    brand_index = first_mention_index(response_text, brand_name)
     if brand_index == -1:
         return 0
 
-    # Build a deduplicated competitor list (case-insensitive)
-    seen = {brand_lower}
+    # Build a deduplicated competitor list (normalized names)
+    seen = {brand_norm}
     unique_competitors = []
     if competitors:
         for comp in competitors[:5]:
             if not comp:
                 continue
-            comp_lower = comp.lower()
-            if comp_lower not in seen:
-                seen.add(comp_lower)
+            comp_norm = normalize(comp)
+            if comp_norm and comp_norm not in seen:
+                seen.add(comp_norm)
                 unique_competitors.append(comp)
 
-    # Build tracked entities: (first_occurrence_index, name)
-    found_entities = [(brand_index, brand_name)]
+    # Collect (first_occurrence_index, name_length, name) for brand + competitors
+    candidates = [(brand_index, len(brand_norm), brand_name)]
     for comp in unique_competitors:
-        idx = text_lower.find(comp.lower())
+        idx = first_mention_index(response_text, comp)
         if idx != -1:
-            found_entities.append((idx, comp))
+            candidates.append((idx, len(normalize(comp)), comp))
+
+    # When two entities share the same first-mention index (one name is a
+    # prefix/substring of the other, e.g. brand "Nike" vs competitor
+    # "Nike Golf"), the match belongs to the longer, more specific name —
+    # keep only the longest entity at each tied starting position so a
+    # competitor name is not also counted as a brand mention.
+    best_at_index = {}
+    for idx, length, name in candidates:
+        current = best_at_index.get(idx)
+        if current is None or length > current[0]:
+            best_at_index[idx] = (length, name)
 
     # Sort by first appearance order in response
-    found_entities.sort(key=lambda x: x[0])
+    found_entities = sorted(
+        ((idx, name) for idx, (_, name) in best_at_index.items()),
+        key=lambda x: x[0]
+    )
 
     # Find the rank of the main brand (1-based)
     for rank, (_, name) in enumerate(found_entities, 1):
-        if name.lower() == brand_lower:
+        if normalize(name) == brand_norm:
             # Cap: rank cannot exceed total tracked entities found
             return min(rank, len(found_entities))
 
@@ -178,10 +266,8 @@ def calculate_mention_score(response_text, brand_name):
         int: Mention score (0 or 20)
     """
     
-    # Case-insensitive search for brand name
-    pattern = re.compile(re.escape(brand_name), re.IGNORECASE)
-    
-    if pattern.search(response_text):
+    # Whole-entity, word-boundary, case-insensitive match
+    if entity_mentioned(response_text, brand_name):
         return 1
     else:
         return 0
@@ -200,7 +286,7 @@ def calculate_position_score(response_text, brand_name):
     """
     
     # First check if brand is mentioned
-    if not re.search(re.escape(brand_name), response_text, re.IGNORECASE):
+    if not entity_mentioned(response_text, brand_name):
         return 0
     
     # Find the position of the brand in any list
@@ -359,7 +445,7 @@ def find_brand_position(response_text, brand_name):
     if numbered_items:
         total_items = len(numbered_items)
         for i, (line_num, line) in enumerate(numbered_items):
-            if re.search(re.escape(brand_name), line, re.IGNORECASE):
+            if entity_mentioned(line, brand_name):
                 position = i + 1
                 break
     
@@ -373,7 +459,7 @@ def find_brand_position(response_text, brand_name):
         if bullet_items:
             total_items = len(bullet_items)
             for i, (line_num, line) in enumerate(bullet_items):
-                if re.search(re.escape(brand_name), line, re.IGNORECASE):
+                if entity_mentioned(line, brand_name):
                     position = i + 1
                     break
     
@@ -389,7 +475,7 @@ def find_brand_position(response_text, brand_name):
         
         for match in ordinal_matches:
             sentence = get_sentence_containing_position(response_text, match.start())
-            if re.search(re.escape(brand_name), sentence, re.IGNORECASE):
+            if entity_mentioned(sentence, brand_name):
                 position = ordinal_map[match.group().lower()]
                 total_items = max(total_items, position)
                 break
@@ -416,7 +502,7 @@ def extract_brand_context(response_text, brand_name):
     brand_contexts = []
     
     for sentence in sentences:
-        if re.search(re.escape(brand_name), sentence, re.IGNORECASE):
+        if entity_mentioned(sentence, brand_name):
             brand_contexts.append(sentence.strip())
     
     return brand_contexts

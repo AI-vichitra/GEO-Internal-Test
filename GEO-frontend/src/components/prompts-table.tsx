@@ -2,7 +2,7 @@ import { useState, useMemo } from "react";
 import React from "react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogTitle, DialogDescription, DialogClose } from "@/components/ui/dialog";
 import {
   Select,
   SelectContent,
@@ -15,6 +15,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Search,
+  X,
 } from "lucide-react";
 
 interface PromptsTableProps {
@@ -189,7 +190,7 @@ export function PromptsTable({ responses }: PromptsTableProps) {
 
       {/* Dialog */}
       <Dialog open={dialogOpen} onOpenChange={(open) => { if (!open) setSelectedResponse(null); setDialogOpen(open); }}>
-        <DialogContent className="max-w-5xl w-[90%] p-0 bg-white border-gray-200">
+        <DialogContent className="max-w-5xl w-[90%] p-0 bg-white border-gray-200" showCloseButton={false}>
           <div className="flex w-full">
             <div className="w-80 bg-gray-50 p-5 border-r border-gray-200 overflow-y-auto max-h-[70vh]">
               <div className="flex items-center justify-between mb-4">
@@ -213,14 +214,20 @@ export function PromptsTable({ responses }: PromptsTableProps) {
               </div>
             </div>
             <div className="flex-1 p-5">
-              <div className="flex items-start justify-between mb-3">
-                <div>
-                  <DialogTitle className="text-lg text-gray-900">{selectedResponse?.prompt ?? "Response Details"}</DialogTitle>
+              <div className="flex items-center justify-between gap-4 mb-3">
+                <div className="min-w-0 flex-1">
+                  <DialogTitle className="text-lg text-gray-900 break-words">{selectedResponse?.prompt ?? "Response Details"}</DialogTitle>
                   <DialogDescription className="text-xs text-gray-500">Response from {selectedResponse?.llm_name ?? "LLM"}</DialogDescription>
                 </div>
-                <Button size="sm" variant="outline" className="h-7 text-xs border-gray-200 text-gray-600 hover:bg-gray-100" onClick={() => { if (selectedResponse) navigator.clipboard?.writeText(selectedResponse.response || ""); }}>
-                  Copy
-                </Button>
+                <div className="flex items-center gap-2 shrink-0">
+                  <Button size="sm" variant="outline" className="h-7 text-xs border-gray-200 text-gray-600 hover:bg-gray-100" onClick={() => { if (selectedResponse) navigator.clipboard?.writeText(selectedResponse.response || ""); }}>
+                    Copy
+                  </Button>
+                  <DialogClose className="h-7 w-7 inline-flex items-center justify-center rounded-md border border-gray-200 text-gray-500 hover:bg-gray-100 hover:text-gray-900 transition-colors focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2">
+                    <X className="h-4 w-4" />
+                    <span className="sr-only">Close</span>
+                  </DialogClose>
+                </div>
               </div>
               <div className="rounded-lg border border-gray-200 bg-gray-50 p-3">
                 <div className="text-xs text-gray-700 whitespace-pre-wrap leading-relaxed max-h-[60vh] overflow-y-auto pr-2">

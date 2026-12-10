@@ -7,6 +7,7 @@ from typing import List, Dict, Any, Optional
 import logging
 from urllib.parse import urlparse
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from supabase import create_client, Client
 from supabase.client import ClientOptions
 from dotenv import load_dotenv
@@ -64,13 +65,19 @@ def get_session_status(session_id: str) -> Dict[str, Any]:
         return {"status": "error", "progress": 0}
 
 def get_session_metadata(session_id: str) -> Optional[Dict[str, Any]]:
-    """Helper to get just the session metadata for copying/forking."""
+    """
+    Helper to get just the session metadata for copying/forking.
+
+    Returns None only when the session row genuinely does not exist.
+    A DB/transport exception is logged and re-raised so callers don't
+    mistake a transient failure for a permanent "not found".
+    """
     try:
         response = supabase.table('analysis_sessions').select('*').eq('session_id', session_id).execute()
-        return response.data[0] if response.data else None
     except Exception as e:
-        logger.error(f"Error fetching session metadata: {e}")
-        return None
+        logger.error(f"Error fetching session metadata for {session_id}: {e}", exc_info=True)
+        raise
+    return response.data[0] if response.data else None
 
 def init_database():
     """
@@ -632,33 +639,79 @@ def get_session_results_aggregated(session_id: str):
         session_response = supabase.table('analysis_sessions').select('*').eq('session_id', session_id).execute()
         
         if not session_response.data:
+            # Session row doesn't exist (yet) from this query's point of view -
+            # treat as "still processing" rather than a hard failure; app.py
+            # already does its own definitive existence check beforehand.
             logger.warning(f"Session {session_id} not found in database")
-            return None
-        
+            return {"status": "processing"}
+
         session_dict = session_response.data[0]
         brand_name = session_dict.get('brand_name', 'Unknown')
+        user_id = session_dict.get('user_id')
         logger.info(f"Found session {session_id} for brand {brand_name}")
 
-        # Get LLM responses - Optimizing columns to avoid PROTOCOL_ERROR
-        llm_response = supabase.table('llm_responses').select(
-            'id, prompt_id, llm_name, prompt_text, response_text, citations'
-        ).eq('session_id', session_id).order('id').execute()
+        # Sane upper bounds so a pathological session (many prompts x LLMs x
+        # re-analyses) can't make this endpoint's query cost unbounded. Normal
+        # sessions are nowhere near these caps; this only clips extreme cases.
+        MAX_LLM_RESPONSE_ROWS = 2000
+        MAX_SCORING_ROWS = 2000
+
+        # The reads below are independent of each other (none needs another's
+        # result) - run them concurrently in a thread pool instead of one by
+        # one, since the Supabase client here is synchronous. This turns what
+        # used to be ~6 sequential round-trips into one round-trip's worth of
+        # wall-clock time (bounded by the slowest of the six).
+        def fetch_llm_responses():
+            # Optimizing columns to avoid PROTOCOL_ERROR
+            return supabase.table('llm_responses').select(
+                'id, prompt_id, llm_name, prompt_text, response_text, citations'
+            ).eq('session_id', session_id).order('id').limit(MAX_LLM_RESPONSE_ROWS).execute()
+
+        def fetch_scoring_results():
+            return supabase.table('scoring_results').select('*').eq(
+                'session_id', session_id
+            ).order('id').limit(MAX_SCORING_ROWS).execute()
+
+        def fetch_sov():
+            return supabase.table('share_of_voice').select('*').eq('session_id', session_id).order('rank').execute()
+
+        def fetch_competitors():
+            return supabase.table('competitors').select('competitor_name').eq('session_id', session_id).order('rank').execute()
+
+        with ThreadPoolExecutor(max_workers=6) as executor:
+            future_llm = executor.submit(fetch_llm_responses)
+            future_scoring = executor.submit(fetch_scoring_results)
+            future_sov = executor.submit(fetch_sov)
+            future_competitors = executor.submit(fetch_competitors)
+            # NEW: Fetch Cohorts for this session
+            future_cohorts = executor.submit(get_cohorts_for_session, session_id)
+            # Fetch previous SOV data for delta calculation (needs brand_name/user_id,
+            # both already available from the session row above)
+            future_prev_sov = executor.submit(get_previous_sov_data, brand_name, user_id, session_id)
+
+            llm_response = future_llm.result()
+            scoring_response = future_scoring.result()
+            sov_response = future_sov.result()
+            competitors_response = future_competitors.result()
+            cohorts = future_cohorts.result()
+            prev_sov = future_prev_sov.result()
+
         llm_rows = llm_response.data
-        
-        # Get scoring results
-        scoring_response = supabase.table('scoring_results').select('*').eq('session_id', session_id).execute()
+
+        if not llm_rows:
+            # Session exists but the analysis pipeline hasn't saved any
+            # responses yet - this is the genuine "still processing" case.
+            logger.info(f"No llm_responses yet for session {session_id}; still processing")
+            return {"status": "processing"}
+
         scoring_results = scoring_response.data
-        
+
         # Optimize: Group scores by (prompt_id, llm_name) for O(1) lookup
         scores_by_key = {
-            (s.get('prompt_id'), s.get('llm_name')): s 
+            (s.get('prompt_id'), s.get('llm_name')): s
             for s in (scoring_results or [])
         }
-        
-        # NEW: Fetch Cohorts for this session
-        # Ensure get_cohorts_for_session is defined in this file or imported
-        cohorts = get_cohorts_for_session(session_id) 
-        
+
         llm_responses = []
         all_citations = []
 
@@ -668,7 +721,16 @@ def get_session_results_aggregated(session_id: str):
             llm_name = row.get('llm_name', 'Unknown')
             prompt_id = row.get('prompt_id')
 
-            citations = row.get('citations', []) or []
+            # Guard citations shape: a row's citations should be a list, but
+            # if it was ever stored as a JSON-encoded string, parse it rather
+            # than letting list.extend() iterate it character-by-character.
+            raw_citations = row.get('citations')
+            if isinstance(raw_citations, str):
+                try:
+                    raw_citations = json.loads(raw_citations)
+                except (ValueError, TypeError):
+                    raw_citations = []
+            citations = raw_citations if isinstance(raw_citations, list) else []
 
             visibility_score = 0
             matching_score = scores_by_key.get((prompt_id, llm_name))
@@ -720,11 +782,10 @@ def get_session_results_aggregated(session_id: str):
             avg_position = 0
         
         mention_based_visibility = (total_mentions / total_prompts_analyzed * 100) if total_prompts_analyzed > 0 else 0
-        
-        # Share of Voice
-        sov_response = supabase.table('share_of_voice').select('*').eq('session_id', session_id).order('rank').execute()
+
+        # Share of Voice (already fetched concurrently above as sov_response)
         sov_rows = sov_response.data or []
-        
+
         brand_scores = []
         share_of_voice = []
 
@@ -745,9 +806,8 @@ def get_session_results_aggregated(session_id: str):
                 'total_mentions': total_mentions
             })
 
-        # Get previous SOV data once before the loop
-        user_id = session_dict.get('user_id')
-        prev_sov = get_previous_sov_data(brand_name, user_id, session_id)
+        # prev_sov already fetched concurrently above (depends only on
+        # brand_name/user_id, both available before the concurrent batch ran)
 
         for r in temp_sov_data:
             brand = r.get('brand_name', 'Unknown')
@@ -783,10 +843,9 @@ def get_session_results_aggregated(session_id: str):
                 'mention_count': r.get('total_mentions', 0)
             })
 
-        # Competitors
-        competitors_response = supabase.table('competitors').select('competitor_name').eq('session_id', session_id).order('rank').execute()
+        # Competitors (already fetched concurrently above as competitors_response)
         competitors = [row['competitor_name'] for row in (competitors_response.data or [])]
-        
+
         return {
             'session_id': session_id,
             'brand_name': brand_name,
@@ -809,8 +868,11 @@ def get_session_results_aggregated(session_id: str):
             }
         }
     except Exception as e:
-        logger.error(f"Error getting aggregated results: {e}", exc_info=True)
-        return None
+        # A genuine bug/transport failure while aggregating - log it loudly
+        # with the full traceback and report it as a distinct error, so it
+        # is never mistaken for "still processing".
+        logger.error(f"Error getting aggregated results for session {session_id}: {e}", exc_info=True)
+        return {"status": "error", "detail": "Failed to load analysis results."}
 
 def get_all_unique_brands():
     try:

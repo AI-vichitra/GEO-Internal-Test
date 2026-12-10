@@ -1,17 +1,17 @@
 import os
 from typing import List, Dict, Any
-from mistralai import Mistral
+from openai import OpenAI
 
 from dotenv import load_dotenv
 load_dotenv()
 
-MISTRAL_API_KEY = os.environ.get("MISTRAL_API_KEY")
-mistral_client = Mistral(api_key=MISTRAL_API_KEY)
+OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY")
+openai_client = OpenAI(api_key=OPENAI_API_KEY) if OPENAI_API_KEY else None
 
 def extract_keywords(brand_name: str, research_data: Dict[str, Any], 
                     product_name: str = None, industry: str = None, num_keywords: int = 35) -> List[str]:  # ✅ ADDED industry param
     """
-    Extract 30-40 SEO-friendly keywords using Mistral LLM
+    Extract 30-40 SEO-friendly keywords using OpenAI LLM
     
     Args:
         brand_name: The brand name
@@ -55,7 +55,7 @@ def extract_keywords(brand_name: str, research_data: Dict[str, Any],
     # ✅ ENHANCED: Mention industry in the prompt
     industry_mention = f" in the {industry} industry" if industry else ""
     
-    # Create prompt for Mistral
+    # Create prompt for OpenAI
     prompt = f"""Based on the following brand and product information{industry_mention}, extract {num_keywords} SEO-friendly keywords that are highly relevant for organic search visibility analysis.
 
 {context}
@@ -73,9 +73,9 @@ Requirements for keywords:
 Provide exactly {num_keywords} keywords, one per line, without numbering or bullet points. Just the keywords."""
 
     try:
-        # Call Mistral API using compatible chat method
-        response = mistral_client.chat.complete(
-            model="mistral-small-latest",
+        # Call OpenAI API using chat completions method
+        response = openai_client.chat.completions.create(
+            model="gpt-4o",
             messages=[{"role": "user", "content": prompt}],
             temperature=0.7,
             max_tokens=1000
@@ -101,7 +101,7 @@ Provide exactly {num_keywords} keywords, one per line, without numbering or bull
         return cleaned_keywords[:num_keywords]
     
     except Exception as e:
-        print(f"Error extracting keywords with Mistral: {str(e)}")
+        print(f"Error extracting keywords with OpenAI: {str(e)}")
         # Return fallback keywords
         return get_fallback_keywords(brand_name, research_data, industry, num_keywords)
 

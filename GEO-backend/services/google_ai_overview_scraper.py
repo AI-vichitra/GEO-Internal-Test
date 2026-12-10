@@ -13,6 +13,7 @@ from selenium.webdriver.chrome.service import Service
 from selenium.webdriver.common.keys import Keys
 from bs4 import BeautifulSoup
 from dotenv import load_dotenv
+from services.url_utils import unwrap_url
 
 load_dotenv()
 
@@ -384,25 +385,44 @@ def extract_ai_overview_links(driver, query: str, max_links: int = 10) -> Dict[s
         print(f"Found {len(citation_links)} potential citation links")
         
         seen_urls = set()
-        
+
         for link in citation_links:
             if len(result['links']) >= max_links:
                 break
-            
+
             href = link.get('href', '')
-            
+
+            if not href.startswith('http'):
+                continue
+
+            # Google wraps many AI Overview citation links in its own redirect
+            # domain (vertexaisearch.cloud.google.com/grounding-api-redirect?...).
+            # Unwrap those FIRST so the real destination URL/domain is what
+            # gets filtered, deduped and stored below - otherwise the
+            # 'google.com' exclusion filter discards them before we ever see
+            # the real source.
+            is_google_redirect = "vertexaisearch.cloud.google.com/grounding-api-redirect" in href
+            resolved_url = unwrap_url(href) if is_google_redirect else href
+
+            # If it was a Google redirect that couldn't be resolved, skip it
+            # rather than storing an opaque vertexaisearch URL as a citation.
+            if is_google_redirect and resolved_url == href:
+                continue
+
             # Remove text fragments from URL
-            clean_url = re.sub(r'#:~:text=.*$', '', href)
-            
-            # Filter: only external links
-            if (href.startswith('http') and 
-                'google.com' not in href and
-                'youtube.com' not in href and
-                '/search?' not in href and
+            clean_url = re.sub(r'#:~:text=.*$', '', resolved_url)
+
+            # Filter: only external links (exclusions applied to the UNWRAPPED url,
+            # so real sources only wrapped in a Google redirect are kept, while
+            # genuine google.com/search links are still skipped)
+            if (clean_url.startswith('http') and
+                'google.com' not in clean_url and
+                'youtube.com' not in clean_url and
+                '/search?' not in clean_url and
                 clean_url not in seen_urls):
-                
+
                 seen_urls.add(clean_url)
-                
+
                 # Get link title
                 title = link.get_text(strip=True)
                 if not title or len(title) < 3:
@@ -410,9 +430,9 @@ def extract_ai_overview_links(driver, query: str, max_links: int = 10) -> Dict[s
                     if aria_label:
                         title = aria_label
                     else:
-                        domain_match = re.search(r'https?://(?:www\.)?([^/]+)', href)
+                        domain_match = re.search(r'https?://(?:www\.)?([^/]+)', clean_url)
                         title = domain_match.group(1) if domain_match else 'Source'
-                
+
                 result['links'].append({
                     'position': len(result['links']) + 1,
                     'title': title[:150],

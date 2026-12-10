@@ -80,7 +80,7 @@ export function PricingPage({ onGetStarted, onClose }: PricingPageProps) {
 
   const faqData: FAQItem[] = [
     { q: "What is Radarkit and how does it work?", a: "Radarkit is a Generative Engine Optimization (GEO) and AI search tracking tool that monitors how your brand appears across various AI assistants and provides actionable insights to improve visibility and performance." },
-    { q: "Which AI platforms does Radarkit monitor?", a: "We monitor all major AI search engines and assistants including ChatGPT, Claude, Gemini, Perplexity, and Mistral, providing a comprehensive view of your brand's AI presence." },
+    { q: "Which AI platforms does Radarkit monitor?", a: "We monitor all major AI search engines and assistants including ChatGPT, Claude, Gemini, and Perplexity, providing a comprehensive view of your brand's AI presence." },
     { q: "Do you offer free trial?", a: "Yes, we offer a 7-day free trial on all our plans so you can experience the full power of Radarkit before committing." },
     { q: "Can I track my competitors?", a: "Absolutely. Radarkit allows you to monitor competitor visibility alongside your own, giving you a clear picture of your industry's share of voice in AI results." }
   ];
@@ -238,10 +238,6 @@ export function PricingPage({ onGetStarted, onClose }: PricingPageProps) {
             <div className="flex flex-col items-center gap-2">
               <div className="w-8 h-8 border border-gray-300 rounded-sm" />
               <span className="text-[10px] font-bold">AI Studio</span>
-            </div>
-            <div className="flex flex-col items-center gap-2">
-              <div className="w-8 h-8 bg-gray-100 rounded-lg border border-gray-200" />
-              <span className="text-[10px] font-bold">Mistral</span>
             </div>
           </div>
         </div>

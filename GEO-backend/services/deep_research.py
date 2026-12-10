@@ -3,18 +3,18 @@ import re
 from typing import Dict, Any, List, Optional
 from tavily import TavilyClient
 from anthropic import Anthropic
-from mistralai import Mistral
+from openai import OpenAI
 
 from dotenv import load_dotenv
 load_dotenv()
 
 TAVILY_API_KEY = os.environ.get("TAVILY_API_KEY")
 ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY")
-MISTRAL_API_KEY = os.environ.get("MISTRAL_API_KEY")
+OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY")
 
 # tavily_client = TavilyClient(api_key=TAVILY_API_KEY)  # Moved to lazy-init
 anthropic_client = Anthropic(api_key=ANTHROPIC_API_KEY) if ANTHROPIC_API_KEY else None
-mistral_client = Mistral(api_key=MISTRAL_API_KEY) if MISTRAL_API_KEY else None
+openai_client = OpenAI(api_key=OPENAI_API_KEY) if OPENAI_API_KEY else None
 
 def conduct_deep_research(brand_name: str,
                          website_url: Optional[str] = None, 
@@ -195,26 +195,26 @@ etc."""
             
         except Exception as anthropic_error:
             print(f"⚠️ Claude API failed: {str(anthropic_error)}")
-            print(f"🔄 Attempting fallback to Mistral...")
-            
-            if not mistral_client:
-                print("Mistral API key not found. Using fallback")
+            print(f"🔄 Attempting fallback to OpenAI...")
+
+            if not openai_client:
+                print("OpenAI API key not found. Using fallback")
                 return extract_competitors_fallback(competitors_data, brand_name)
-            
+
             try:
-                mistral_response = mistral_client.chat.complete(
-                    model="mistral-small-latest",
+                openai_response = openai_client.chat.completions.create(
+                    model="gpt-4o",
                     messages=[{"role": "user", "content": prompt}],
                     max_tokens=500,
                     temperature=0.3
                 )
-                response_text = mistral_response.choices[0].message.content
-                print(f"✅ Mistral extracted competitors for {brand_name} (fallback)")
-                
-            except Exception as mistral_error:
-                print(f"❌ Both Claude and Mistral failed")
+                response_text = openai_response.choices[0].message.content
+                print(f"✅ OpenAI extracted competitors for {brand_name} (fallback)")
+
+            except Exception as openai_error:
+                print(f"❌ Both Claude and OpenAI failed")
                 print(f"   Claude: {str(anthropic_error)}")
-                print(f"   Mistral: {str(mistral_error)}")
+                print(f"   OpenAI: {str(openai_error)}")
                 return extract_competitors_fallback(competitors_data, brand_name)
         
         # Extract competitor names from response
@@ -349,14 +349,14 @@ Return ONLY the Industry Name (max 3-4 words). Examples: "SaaS", "E-commerce Foo
 Do not write "The industry is...". Just the name."""
 
     try:
-        # Prefer Mistral for this simple task to save Claude tokens, or Claude if Mistral missing
-        client = mistral_client if mistral_client else anthropic_client
+        # Prefer OpenAI for this simple task to save Claude tokens, or Claude if OpenAI missing
+        client = openai_client if openai_client else anthropic_client
         if not client:
             return None
-            
-        if client == mistral_client:
-             response = client.chat.complete(
-                model="mistral-small-latest",
+
+        if client == openai_client:
+             response = client.chat.completions.create(
+                model="gpt-4o",
                 messages=[{"role": "user", "content": prompt}],
                 max_tokens=20,
                 temperature=0.1

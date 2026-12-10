@@ -12,13 +12,16 @@ except ImportError:
 logger = logging.getLogger(__name__)
 
 # Initialize Paid client globally
-PAID_TOKEN = "ffca655e-5dc3-4f7b-82a6-3a7842b04cbe"
+PAID_TOKEN = os.environ.get("PAID_API_KEY")
 
 if Paid is None:
     logger.warning("⚠️ 'paid' package not installed. Install with: pip install paid")
     paid_client = None
+elif not PAID_TOKEN:
+    logger.warning("⚠️ PAID_API_KEY not set. Disabling Paid.ai cost tracing.")
+    paid_client = None
 else:
-    paid_client = Paid(token=PAID_TOKEN) if PAID_TOKEN else None
+    paid_client = Paid(token=PAID_TOKEN)
 
 
 def initialize_paid_tracing():

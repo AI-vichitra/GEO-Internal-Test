@@ -16,7 +16,6 @@ const LOGOS = [
   { name: "ChatGPT", src: "/logos/chatgpt.png" },
   { name: "Google", src: "/logos/google.png" },
   { name: "Googleai", src: "/logos/googleai.png" },
-  { name: "Mistral", src: "/logos/mistral.png" },
   { name: "Deepseek", src: "/logos/deepseek.png" },
 ];
 

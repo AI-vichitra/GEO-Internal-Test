@@ -25,66 +25,96 @@ export default function BrandDashboard() {
     const [isLoading, setIsLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
     const [isReanalyzing, setIsReanalyzing] = useState(false);
+    const [isProcessing, setIsProcessing] = useState(false);
 
     // Detect if brandId is a UUID (project ID)
     const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-    useEffect(() => {
-        if (!isAuthenticated || !brandName) return;
+    const FETCH_TIMEOUT_MS = 30000;
 
-        const fetchLatestSession = async () => {
-            setIsLoading(true);
-            setError(null);
-            try {
-                const token = localStorage.getItem("token");
-                let resolvedBrandName = decodeURIComponent(brandName);
+    // Wraps fetch with an AbortController timeout, so a hung request surfaces
+    // as an error (AbortError) instead of leaving the UI on an infinite spinner.
+    const fetchWithTimeout = async (url: string, options: RequestInit = {}, timeoutMs: number = FETCH_TIMEOUT_MS) => {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+        try {
+            return await fetch(url, { ...options, signal: controller.signal });
+        } finally {
+            clearTimeout(timeoutId);
+        }
+    };
 
-                // Detect if brandName is a UUID (Project ID)
-                if (uuidRegex.test(resolvedBrandName)) {
+    const fetchLatestSession = async () => {
+        setIsLoading(true);
+        setError(null);
+        setIsProcessing(false);
+        try {
+            const token = localStorage.getItem("token");
+            let resolvedBrandName = decodeURIComponent(brandName);
 
-                    // It's a project ID, resolve it to a brand name first
-                    const projectRes = await fetch(`${API_BASE_URL}/api/projects/${resolvedBrandName}`, {
-                        headers: { "Authorization": `Bearer ${token}` }
-                    });
-                    if (projectRes.ok) {
-                        const projectData = await projectRes.json();
-                        resolvedBrandName = projectData.project.name;
-                        console.log("Resolved UUID to brand:", resolvedBrandName);
-                    }
-                }
+            // Detect if brandName is a UUID (Project ID)
+            if (uuidRegex.test(resolvedBrandName)) {
 
-                // 1. Get recent analyses to find the latest for this brand
-                const response = await fetch(`${API_BASE_URL}/api/recent-analyses`, {
+                // It's a project ID, resolve it to a brand name first
+                const projectRes = await fetchWithTimeout(`${API_BASE_URL}/api/projects/${resolvedBrandName}`, {
                     headers: { "Authorization": `Bearer ${token}` }
                 });
-                if (!response.ok) throw new Error("Failed to fetch sessions");
-                const data = await response.json();
-                const sessions = data.analyses || [];
-
-                const latestSession = sessions.find((s: any) =>
-                    s.brand_name.toLowerCase() === resolvedBrandName.toLowerCase()
-                );
-
-                if (latestSession) {
-                    setSessionId(latestSession.session_id);
-                    // 2. Load results for this session
-                    const resultsRes = await fetch(`${API_BASE_URL}/api/results/${latestSession.session_id}`, {
-                        headers: { "Authorization": `Bearer ${token}` }
-                    });
-                    if (!resultsRes.ok) throw new Error("Failed to load results");
-                    const resultsData = await resultsRes.json();
-                    setAnalysisResults(resultsData);
-                } else {
-                    setError(`No analysis found for "${resolvedBrandName}".`);
+                if (projectRes.ok) {
+                    const projectData = await projectRes.json();
+                    resolvedBrandName = projectData.project.name;
+                    console.log("Resolved UUID to brand:", resolvedBrandName);
                 }
-            } catch (err: any) {
-                console.error("Fetch results error:", err);
-                setError(err.message);
-            } finally {
-                setIsLoading(false);
             }
-        };
 
+            // 1. Get recent analyses to find the latest for this brand
+            const response = await fetchWithTimeout(`${API_BASE_URL}/api/recent-analyses`, {
+                headers: { "Authorization": `Bearer ${token}` }
+            });
+            if (!response.ok) throw new Error("Failed to fetch sessions");
+            const data = await response.json();
+            const sessions = data.analyses || [];
+
+            const latestSession = sessions.find((s: any) =>
+                s.brand_name.toLowerCase() === resolvedBrandName.toLowerCase()
+            );
+
+            if (latestSession) {
+                setSessionId(latestSession.session_id);
+                // 2. Load results for this session
+                const resultsRes = await fetchWithTimeout(`${API_BASE_URL}/api/results/${latestSession.session_id}`, {
+                    headers: { "Authorization": `Bearer ${token}` }
+                });
+                if (!resultsRes.ok) throw new Error("Failed to load results");
+                const resultsData = await resultsRes.json();
+
+                // Distinguish "still processing" from real results, so the
+                // empty placeholder is never rendered as if it were data.
+                const isStillProcessing = resultsData?.status === "processing" ||
+                    (resultsData?.num_prompts === 0 && !!resultsData?.message);
+
+                if (isStillProcessing) {
+                    setAnalysisResults(null);
+                    setIsProcessing(true);
+                } else {
+                    setAnalysisResults(resultsData);
+                }
+            } else {
+                setError(`No analysis found for "${resolvedBrandName}".`);
+            }
+        } catch (err: any) {
+            console.error("Fetch results error:", err);
+            if (err?.name === "AbortError") {
+                setError("The request timed out. Please check your connection and try again.");
+            } else {
+                setError(err.message);
+            }
+        } finally {
+            setIsLoading(false);
+        }
+    };
+
+    useEffect(() => {
+        if (!isAuthenticated || !brandName) return;
         fetchLatestSession();
     }, [brandName, isAuthenticated]);
 
@@ -139,6 +169,26 @@ export default function BrandDashboard() {
         return (
             <div className="flex items-center justify-center min-h-[400px]">
                 <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-teal-500"></div>
+            </div>
+        );
+    }
+
+    if (isProcessing) {
+        return (
+            <div className="p-12 text-center bg-white rounded-2xl border border-gray-100 shadow-sm max-w-2xl mx-auto mt-12 animate-in fade-in zoom-in duration-500">
+                <div className="w-20 h-20 bg-amber-50 rounded-full flex items-center justify-center mx-auto mb-6">
+                    <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-amber-500"></div>
+                </div>
+                <h2 className="text-2xl font-bold text-gray-900 mb-2">Results Still Being Generated</h2>
+                <p className="text-gray-500 mb-8 px-4">
+                    Your analysis is still running. This usually only takes a few minutes — check back shortly.
+                </p>
+                <button
+                    onClick={() => fetchLatestSession()}
+                    className="px-8 py-3 bg-teal-500 text-white rounded-xl font-bold hover:bg-teal-600 transition-all shadow-lg hover:scale-105"
+                >
+                    Check Again
+                </button>
             </div>
         );
     }

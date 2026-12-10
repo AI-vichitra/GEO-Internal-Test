@@ -3,7 +3,7 @@ import json
 import logging
 import re
 from anthropic import Anthropic
-from mistralai import Mistral
+from openai import OpenAI
 from dotenv import load_dotenv
 from typing import Dict, List, Optional, Any
 
@@ -13,8 +13,8 @@ ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY")
 anthropic = Anthropic(api_key=ANTHROPIC_API_KEY)
 DEFAULT_MODEL_STR = "claude-sonnet-4-6"
 
-MISTRAL_API_KEY = os.environ.get("MISTRAL_API_KEY")
-mistral_client = Mistral(api_key=MISTRAL_API_KEY) if MISTRAL_API_KEY else None
+OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY")
+openai_client = OpenAI(api_key=OPENAI_API_KEY) if OPENAI_API_KEY else None
 
 
 logger = logging.getLogger(__name__)
@@ -185,26 +185,26 @@ Return ONLY the JSON array, no other text."""
             
         except Exception as anthropic_error:
             logger.warning(f"⚠️ Claude API failed: {str(anthropic_error)}")
-            logger.info(f"🔄 Attempting fallback to Mistral...")
-            
-            if not mistral_client:
-                logger.error("Mistral API key not found. Please set MISTRAL_API_KEY environment variable.")
+            logger.info(f"🔄 Attempting fallback to OpenAI...")
+
+            if not openai_client:
+                logger.error("OpenAI API key not found. Please set OPENAI_API_KEY environment variable.")
                 return get_fallback_cohorts(industry_text, num_cohorts)
-            
+
             try:
-                mistral_response = mistral_client.chat.complete(
-                    model="mistral-small-latest",
+                openai_response = openai_client.chat.completions.create(
+                    model="gpt-4o",
                     messages=[{"role": "user", "content": prompt}],
                     max_tokens=1500,
                     temperature=0.5
                 )
-                response_text = mistral_response.choices[0].message.content.strip()
-                logger.info(f"✅ Mistral generated cohorts for {brand_name} (fallback)")
-                
-            except Exception as mistral_error:
-                logger.error(f"❌ Both Claude and Mistral failed")
+                response_text = openai_response.choices[0].message.content.strip()
+                logger.info(f"✅ OpenAI generated cohorts for {brand_name} (fallback)")
+
+            except Exception as openai_error:
+                logger.error(f"❌ Both Claude and OpenAI failed")
                 logger.error(f"   Claude: {str(anthropic_error)}")
-                logger.error(f"   Mistral: {str(mistral_error)}")
+                logger.error(f"   OpenAI: {str(openai_error)}")
                 return get_fallback_cohorts(industry_text, num_cohorts)
         
         # Extract JSON from response

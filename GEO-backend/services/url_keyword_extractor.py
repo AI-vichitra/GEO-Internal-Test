@@ -3,6 +3,7 @@ import logging
 from bs4 import BeautifulSoup
 import json
 import requests
+from openai import OpenAI
 from typing import List, Optional, Tuple
 from dotenv import load_dotenv
 
@@ -10,11 +11,12 @@ load_dotenv()
 
 logger = logging.getLogger(__name__)
 
-MISTRAL_API_KEY = os.environ.get("MISTRAL_API_KEY")
+OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY")
+openai_client = OpenAI(api_key=OPENAI_API_KEY) if OPENAI_API_KEY else None
 
 async def extract_keywords_from_url(url: str, brand_name: str, num_keywords: int = 40) -> Tuple[List[str], dict]:
     """
-    Extract organic keywords from a URL using web scraping and Mistral LLM.
+    Extract organic keywords from a URL using web scraping and OpenAI LLM.
     
     Args:
         url (str): Website URL to extract content from
@@ -37,7 +39,7 @@ async def extract_keywords_from_url(url: str, brand_name: str, num_keywords: int
             logger.warning(f"⚠️ No content extracted from URL: {url}")
             return [], {}
         
-        # Step 2: Generate organic keywords using Mistral
+        # Step 2: Generate organic keywords using OpenAI
         keywords = generate_organic_keywords_from_content(
             extracted_data,
             brand_name,
@@ -265,23 +267,23 @@ def generate_organic_keywords_from_content(
     num_keywords: int = 40
 ) -> List[str]:
     """
-    Use Mistral LLM to generate organic keywords from extracted content.
-    
+    Use OpenAI LLM to generate organic keywords from extracted content.
+
     Args:
         content_data (dict): Extracted content from webpage
         brand_name (str): Brand name to exclude from keywords
         num_keywords (int): Number of keywords to generate
-    
+
     Returns:
         List[str]: Generated organic keywords
     """
-    if not MISTRAL_API_KEY:
-        logger.error("❌ MISTRAL_API_KEY not found in environment variables")
+    if not openai_client:
+        logger.error("❌ OPENAI_API_KEY not found in environment variables")
         return []
-    
+
     try:
-        logger.info(f"🤖 Generating organic keywords using Mistral AI...")
-        
+        logger.info(f"🤖 Generating organic keywords using OpenAI...")
+
         # Prepare content summary
         content_summary = f"""
 Meta Description: {content_data.get('meta_description', '')}
@@ -292,51 +294,36 @@ Meta Tags:
 Organization Schema:
 {json.dumps(content_data.get('organization_schema', []), indent=2)}
 """
-        
-        # Prepare prompt for Mistral
+
+        # Prepare prompt for OpenAI
         prompt = f"""Based on the following "content data : ({content_summary})" content, extract keywords and make a list of exactly {num_keywords} ORGANIC SEO keywords and key phrases.
 IMPORTANT RULES:
 - DO NOT include the brand name "{brand_name}" or any variations of it
 - Strictly do not repeat any keyword more than twice.
-- Keywords should be extracted only from the content data, Do not create anything new from your side. 
+- Keywords should be extracted only from the content data, Do not create anything new from your side.
 
 Please provide a JSON array of EXACTLY {num_keywords} organic keywords.
 
 Format: ["keyword1", "keyword2", "keyword3", ...]
 
 Return ONLY the JSON array, no explanation or markdown."""
-        
-        # Call Mistral API
-        headers = {
-            "Authorization": f"Bearer {MISTRAL_API_KEY}",
-            "Content-Type": "application/json"
-        }
-        
-        payload = {
-            "model": "mistral-small-latest",
-            "messages": [
+
+        # Call OpenAI API
+        response = openai_client.chat.completions.create(
+            model="gpt-4o",
+            messages=[
                 {
                     "role": "user",
                     "content": prompt
                 }
             ],
-            "temperature": 0.7,
-            "max_tokens": 1000
-        }
-        
-        response = requests.post(
-            "https://api.mistral.ai/v1/chat/completions",
-            headers=headers,
-            json=payload,
-            timeout=30
+            temperature=0.7,
+            max_tokens=1000
         )
-        
-        response.raise_for_status()
-        result = response.json()
-        
+
         # Extract keywords from response
-        keywords_text = result['choices'][0]['message']['content']
-        
+        keywords_text = response.choices[0].message.content
+
         # Try to parse as JSON
         try:
             # Remove markdown code blocks if present
@@ -365,18 +352,14 @@ Return ONLY the JSON array, no explanation or markdown."""
                 logger.info(f"✅ Generated {len(keywords)} organic keywords")
                 return keywords
             else:
-                logger.warning("⚠️ Mistral response is not a list")
+                logger.warning("⚠️ OpenAI response is not a list")
                 return []
-        
+
         except json.JSONDecodeError as e:
-            logger.error(f"❌ Failed to parse Mistral response as JSON: {str(e)}")
+            logger.error(f"❌ Failed to parse OpenAI response as JSON: {str(e)}")
             logger.debug(f"Response text: {keywords_text[:200]}")
             return []
-    
-    except requests.exceptions.RequestException as e:
-        logger.error(f"❌ Error calling Mistral API: {str(e)}")
-        return []
-    
+
     except Exception as e:
         logger.error(f"❌ Error generating keywords: {str(e)}")
         return []

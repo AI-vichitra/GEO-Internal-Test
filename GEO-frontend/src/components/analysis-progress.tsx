@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Progress } from "@/components/ui/progress";
 import { Card } from "@/components/ui/card";
 import { Loader2, CheckCircle2, AlertCircle } from "lucide-react";
@@ -15,26 +15,32 @@ export function AnalysisProgress({ sessionId, onComplete, onPromptSelectionReady
   const [progress, setProgress] = useState(0);
   const [status, setStatus] = useState("Initializing...");
   const [error, setError] = useState<string | null>(null);
+  // Guard against the effect resubscribing (e.g. due to unstable onComplete/
+  // onPromptSelectionReady prop identities) and re-reporting a completion or
+  // prompt-selection transition that has already fired once.
+  const hasCompletedRef = useRef(false);
+  const hasPromptSelectionFiredRef = useRef(false);
 
   useEffect(() => {
     let intervalId: NodeJS.Timeout;
 
     const pollStatus = async () => {
+      if (hasCompletedRef.current) return;
       try {
         const token = localStorage.getItem("token");
         const headers: Record<string, string> = {};
         if (token) headers["Authorization"] = `Bearer ${token}`;
 
         const response = await fetch(`${API_BASE_URL}/api/analysis/status/${sessionId}`, { headers });
-        
+
         // ✅ FIXED: Graceful error handling instead of throw
         if (!response.ok) {
            console.warn("Status polling failed, retrying...");
-           return; 
+           return;
         }
 
         const data = await response.json();
-        
+
         // Handle the response - backend returns progress object directly
         const progressData = data.data || data;
         const { progress: currentProgress, current_step, status: currentStatus, error: apiError } = progressData;
@@ -46,9 +52,12 @@ export function AnalysisProgress({ sessionId, onComplete, onPromptSelectionReady
           setError(apiError);
           clearInterval(intervalId);
         } else if (currentStatus === "pending_selection") {
+           if (hasPromptSelectionFiredRef.current) return;
+           hasPromptSelectionFiredRef.current = true;
            clearInterval(intervalId);
            onPromptSelectionReady(sessionId);
         } else if (currentStatus === "completed" || currentProgress === 100) {
+          hasCompletedRef.current = true;
           clearInterval(intervalId);
           setTimeout(() => onComplete(sessionId), 1000);
         }

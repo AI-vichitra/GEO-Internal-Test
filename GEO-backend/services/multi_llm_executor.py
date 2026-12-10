@@ -11,11 +11,12 @@ from openai import OpenAI
 import google.genai as genai
 import re
 from google.genai import types
-import requests
 # Import Google AI Overview scraper
 from services.google_ai_overview_scraper import extract_ai_overview_links, setup_driver
 # Import BrightData scraper for Gemini, ChatGPT, Perplexity
 from services.brightdata_scraper import scrape_llm_responses, is_scraper_configured
+# Import shared URL helpers
+from services.url_utils import unwrap_url
 
 # API Keys
 ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY")
@@ -47,20 +48,6 @@ def detect_available_llms() -> List[str]:
     
     return available
 
-def unwrap_url(redirect_url):
-    """Follows the Google redirect wrapper to get the clean destination URL."""
-    # If it's not a Google redirect, return it as-is
-    if "vertexaisearch.cloud.google.com/grounding-api-redirect" not in redirect_url:
-        return redirect_url
-        
-    try:
-        # Use a quick HEAD request to follow the redirect without downloading the page
-        response = requests.head(redirect_url, allow_redirects=True, timeout=5)
-        return response.url
-    except Exception:
-        # If the request fails (e.g., timeout), fallback to the original URL
-        return redirect_url
-
 def execute_prompts_multi_llm_sync(prompts: List[str], llms: Optional[List[str]] = None, brand_name: str = None, user_id: str = None) -> List[Dict[str, Any]]:
     """
     Synchronous wrapper - FIXED VERSION with Gemini Rate Limit Handling
@@ -79,8 +66,6 @@ def execute_prompts_multi_llm_sync(prompts: List[str], llms: Optional[List[str]]
             normalized_llms.append("Google AI Overview")
         elif llm_lower == "claude":
             normalized_llms.append("Claude")
-        elif llm_lower == "mistral":
-            normalized_llms.append("Mistral")
         elif llm_lower == "chatgpt":
             normalized_llms.append("ChatGPT")
         elif llm_lower == "perplexity":
@@ -159,7 +144,7 @@ def execute_prompts_multi_llm_sync(prompts: List[str], llms: Optional[List[str]]
     
     # ✅ SCRAPER-BASED LLMs: Batch process via BrightData (Gemini, ChatGPT, Perplexity)
     scraper_llms = [llm for llm in other_llms if llm in ("Gemini", "ChatGPT", "Perplexity") and is_scraper_configured(llm)]
-    # API-based LLMs: Process per-prompt (Claude, Mistral, and any unconfigured scraper LLMs)
+    # API-based LLMs: Process per-prompt (Claude, and any unconfigured scraper LLMs)
     api_llms = [llm for llm in other_llms if llm not in scraper_llms]
     
     if scraper_llms:
@@ -262,47 +247,7 @@ def execute_prompts_multi_llm_sync(prompts: List[str], llms: Optional[List[str]]
                                 "citations": citations_data,  
                             })
                             print(f"  ✅ Claude executed")
-                        
-                        elif llm_name == "Mistral":
-                            import time
-                            from mistralai import Mistral
-                        
-                            api_key = os.environ.get("MISTRAL_API_KEY")
-                            if not api_key:
-                                raise ValueError("MISTRAL_API_KEY is missing")
 
-                            mistral_client = Mistral(api_key=api_key)
-                        
-                            # ✅ ADDED: Retry logic for network stability
-                            max_retries = 3
-                            response_text = ""
-                            
-                            for attempt in range(max_retries):
-                                try:
-                                    message = mistral_client.chat.complete(
-                                        model="mistral-small-latest",
-                                        messages=[{"role": "user", "content": prompt}],
-                                        max_tokens=1000
-                                    )
-                                    response_text = message.choices[0].message.content
-                                    print(f"  ✅ Mistral executed")
-                                    break # Success! Exit retry loop
-                                
-                                except Exception as e:
-                                    if ("getaddrinfo" in str(e) or "11001" in str(e)) and attempt < max_retries - 1:
-                                        wait_time = 2 * (attempt + 1)
-                                        print(f"    ⚠️ Network glitch (attempt {attempt+1}/{max_retries}). Retrying in {wait_time}s...")
-                                        time.sleep(wait_time)
-                                    else:
-                                        raise e 
-
-                            all_responses.append({
-                                "prompt_index": prompt_index,
-                                "prompt": prompt,
-                                "llm_name": "Mistral",
-                                "response": response_text,
-                            })
-                        
                         else:
                             print(f"  ⚠️ Unknown LLM: {llm_name}")
                         

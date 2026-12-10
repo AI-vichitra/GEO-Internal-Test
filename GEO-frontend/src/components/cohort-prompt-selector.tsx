@@ -27,8 +27,7 @@ const ALL_LLMS = [
   "Claude",
   "Google AI Overview",
   "ChatGPT",
-  "Gemini",
-  "Mistral"
+  "Gemini"
 ];
 
 interface CohortPromptSelectorProps {

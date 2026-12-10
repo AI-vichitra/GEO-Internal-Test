@@ -41,8 +41,7 @@ const ALL_LLMS = [
   { id: "Claude", name: "Claude" },
   { id: "Google AI Overview", name: "Google AI Overview" },
   { id: "ChatGPT", name: "ChatGPT" },
-  { id: "Gemini", name: "Gemini" },
-  { id: "Mistral", name: "Mistral" }
+  { id: "Gemini", name: "Gemini" }
 ];
 
 interface DashboardPromptManagerProps {

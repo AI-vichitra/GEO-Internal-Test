@@ -1,5 +1,5 @@
 version: "2"
-authtoken: 38ZN2iPko8EA8Qh7x2vk7LE1UBs_84J3aLLYQygz1vSXmkDXs
+authtoken: ${NGROK_AUTHTOKEN}
 tunnels:
   frontend:
     proto: http

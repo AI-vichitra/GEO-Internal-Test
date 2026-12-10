@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useCallback } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { AnalysisProgress } from "@/components/analysis-progress";
 import { CohortPromptSelector } from "@/components/cohort-prompt-selector";
@@ -17,7 +17,7 @@ export default function ResultsPage() {
 
     const [showPromptSelection, setShowPromptSelection] = useState(false);
 
-    const handleResultsReady = async (completedSessionId: string) => {
+    const handleResultsReady = useCallback(async (completedSessionId: string) => {
         try {
             const token = localStorage.getItem("token");
             const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "https://api.optimiseurbrand.tech";
@@ -37,11 +37,11 @@ export default function ResultsPage() {
         }
         // Fallback: go to projects list
         router.push("/dashboard");
-    };
+    }, [router]);
 
-    const handlePromptSelectionReady = () => {
+    const handlePromptSelectionReady = useCallback(() => {
         setShowPromptSelection(true);
-    };
+    }, []);
 
     const handleExecuteWizardPrompts = () => {
         setShowPromptSelection(false);

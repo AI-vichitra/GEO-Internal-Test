@@ -1,9 +1,8 @@
 fastapi
 uvicorn[standard]
 python-dotenv
-anthropic
+anthropic==0.125.0
 tavily-python
-mistralai
 plotly
 pandas
 requests
@@ -27,3 +26,4 @@ opentelemetry-sdk
 opentelemetry-exporter-otlp
 openinference-instrumentation-anthropic
 openinference-instrumentation-openai
+openinference-instrumentation-google-genai

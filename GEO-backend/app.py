@@ -133,11 +133,6 @@ try:
     from opentelemetry.sdk.trace import TracerProvider
     from opentelemetry.sdk.trace.export import BatchSpanProcessor
     from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
-    
-    # Import specific instrumentors for your LLMs
-    from openinference.instrumentation.anthropic import AnthropicInstrumentor
-    from openinference.instrumentation.openai import OpenAIInstrumentor
-    from openinference.instrumentation.google_genai import GoogleGenAIInstrumentor
 
     if PAID_API_KEY:
         # MUST use the dedicated collector URL and the x-api-key header
@@ -152,11 +147,27 @@ try:
         provider.add_span_processor(processor)
         trace.set_tracer_provider(provider)
 
-        # Boot the auto-instrumentation
-        AnthropicInstrumentor().instrument()
-        OpenAIInstrumentor().instrument()
-        GoogleGenAIInstrumentor().instrument()
-        
+        # Boot each LLM auto-instrumentation independently so a single missing
+        # instrumentation package is skipped (with a warning) instead of aborting
+        # OpenTelemetry setup or the other instrumentations.
+        try:
+            from openinference.instrumentation.anthropic import AnthropicInstrumentor
+            AnthropicInstrumentor().instrument()
+        except Exception as instr_err:
+            logger.warning(f"⚠️ Skipping Anthropic OpenTelemetry instrumentation: {instr_err}")
+
+        try:
+            from openinference.instrumentation.openai import OpenAIInstrumentor
+            OpenAIInstrumentor().instrument()
+        except Exception as instr_err:
+            logger.warning(f"⚠️ Skipping OpenAI OpenTelemetry instrumentation: {instr_err}")
+
+        try:
+            from openinference.instrumentation.google_genai import GoogleGenAIInstrumentor
+            GoogleGenAIInstrumentor().instrument()
+        except Exception as instr_err:
+            logger.warning(f"⚠️ Skipping Google GenAI OpenTelemetry instrumentation: {instr_err}")
+
         logger.info("✅ Paid.ai OpenTelemetry tracking initialized for LLMs (Claude, ChatGPT, Gemini)")
     else:
         logger.warning("❌ PAID_API_KEY not found, skipping OpenTelemetry configuration.")
@@ -863,7 +874,7 @@ async def run_analysis(request: AnalysisRequest, background_tasks: BackgroundTas
         # ✅ NEW: Use selected_llms if provided, otherwise empty list (will be selected in cohort selector)
         normalized_llms = []
         if request.selected_llms and len(request.selected_llms) > 0:
-            valid_llms = ["Claude", "Mistral", "Google AI Overview"]
+            valid_llms = ["Claude", "Google AI Overview"]
             
             for llm in request.selected_llms:
                 if isinstance(llm, str):
@@ -1082,52 +1093,56 @@ def get_results(session_id: str, user_id: str = Depends(get_current_user)):
     """Get completed analysis results"""
     try:
         from services.database_manager import get_session_results_aggregated, get_session_metadata
-        
-        # First check if session exists using lightweight metadata query
-        session_metadata = get_session_metadata(session_id)
+
+        # First check if session exists using lightweight metadata query.
+        # get_session_metadata re-raises on a real DB/transport error instead
+        # of returning None, so that case is caught below as a 500 - not
+        # reported as a permanent 404.
+        try:
+            session_metadata = get_session_metadata(session_id)
+        except Exception as e:
+            logger.error(f"❌ Error checking session metadata for {session_id}: {e}", exc_info=True)
+            raise HTTPException(status_code=500, detail="Failed to verify session. Please try again.")
+
         if not session_metadata:
             logger.error(f"❌ Session not found in database: {session_id}")
             raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
-         
+
         # Verify user owns this session
         stored_user_id = session_metadata.get('user_id')
-        
+
         # Log IDs for debugging (hide first part for security)
         logger.info(f"🔍 Verifying access: User {str(user_id)[-5:]} vs Session Owner {str(stored_user_id)[-5:]}")
-        
+
         if str(stored_user_id) != str(user_id):
             logger.warning(f"🚫 Access denied for user {user_id} to session {session_id} (Owned by {stored_user_id})")
             raise HTTPException(status_code=403, detail="Access denied")
-        
+
         # Get aggregated results
         logger.info(f"📊 Fetching aggregated results for {session_id}...")
         results = get_session_results_aggregated(session_id)
-        if not results:
-            logger.warning(f"⏳ No aggregated results found for session {session_id}. Session may still be processing.")
-            # Return session metadata with empty results instead of 404
+
+        # get_session_results_aggregated always returns a dict now: either the
+        # real results, or an explicit {"status": "processing"/"error"} sentinel.
+        status = results.get('status') if isinstance(results, dict) else None
+
+        if status == 'processing':
+            logger.info(f"⏳ Session {session_id} has no results yet (still processing)")
             return {
+                'status': 'processing',
                 'session_id': session_id,
                 'brand_name': session_metadata.get('brand_name', 'Unknown'),
-                'num_prompts': 0,
-                'brand_scores': [],
-                'share_of_voice': [],
-                'llm_responses': [],
-                'domain_citations': [],
-                'competitors': [],
-                'cohorts': [],
                 'created_at': session_metadata.get('timestamp', ''),
-                'average_visibility_score': 0,
-                'average_position': 0,
-                'average_mentions': 0,
-                'session_metadata': {
-                    'user_id': session_metadata.get('user_id'),
-                    'product_name': session_metadata.get('product_name'),
-                    'website_url': session_metadata.get('website_url'),
-                    'keywords': session_metadata.get('keywords')
-                },
                 'message': 'Session found but results are still being processed'
             }
-        
+
+        if status == 'error' or not isinstance(results, dict) or not results:
+            logger.error(f"❌ Aggregation error for session {session_id}: {results.get('detail') if isinstance(results, dict) else results!r}")
+            raise HTTPException(
+                status_code=500,
+                detail=results.get('detail', 'Failed to load analysis results.') if isinstance(results, dict) else 'Failed to load analysis results.'
+            )
+
         return results
     except HTTPException:
         raise
@@ -2450,7 +2465,11 @@ def get_same_prompts_history(session_id: str, user_id: str = Depends(get_current
         from services.database_manager import get_session_results_aggregated
         
         original_results = get_session_results_aggregated(session_id)
-        if not original_results:
+        # get_session_results_aggregated now returns a {"status": "processing"/"error"}
+        # sentinel instead of None in those cases - treat both the same as the
+        # old "not found" behavior here, since this endpoint has no separate
+        # handling for a still-processing or errored session.
+        if not original_results or original_results.get('status') in ('processing', 'error'):
             raise HTTPException(status_code=404, detail="Session not found")
         
         # Verify this session belongs to the current user

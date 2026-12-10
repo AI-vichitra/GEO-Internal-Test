@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useContext, useState, useEffect, useCallback, ReactNode } from "react";
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, ReactNode } from "react";
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "https://api.optimiseurbrand.tech";
 
@@ -93,7 +93,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [fetchUserProfile]);
 
   // ── login: called right after successful auth response ────────────────────
-  const login = (
+  const login = useCallback((
     newToken: string,
     newUserId: string,
     newEmail: string,
@@ -114,10 +114,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setEmail(newEmail);
     setSubscription(newSubscription);
     setIsAuthenticated(true);
-  };
+  }, []);
 
   // ── logout ────────────────────────────────────────────────────────────────
-  const logout = () => {
+  const logout = useCallback(() => {
     localStorage.removeItem("token");
     localStorage.removeItem("userId");
     localStorage.removeItem("userEmail");
@@ -131,7 +131,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setEmail(null);
     setSubscription(DEFAULT_SUBSCRIPTION);
     setIsAuthenticated(false);
-  };
+  }, []);
 
   // ── refreshUser: called by pricing page after payment to force-sync state ──
   const refreshUser = useCallback(async () => {
@@ -140,20 +140,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await fetchUserProfile(storedToken);
   }, [fetchUserProfile]);
 
+  const value = useMemo(
+    () => ({
+      isAuthenticated,
+      userId,
+      email,
+      token,
+      subscription,
+      isLoading,
+      login,
+      logout,
+      refreshUser,
+    }),
+    [isAuthenticated, userId, email, token, subscription, isLoading, login, logout, refreshUser]
+  );
+
   return (
-    <AuthContext.Provider
-      value={{
-        isAuthenticated,
-        userId,
-        email,
-        token,
-        subscription,
-        isLoading,
-        login,
-        logout,
-        refreshUser,
-      }}
-    >
+    <AuthContext.Provider value={value}>
       {children}
     </AuthContext.Provider>
   );

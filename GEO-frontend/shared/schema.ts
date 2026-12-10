@@ -33,7 +33,6 @@ export type AnalysisStatus = z.infer<typeof analysisStatusSchema>;
 // Available LLMs
 export const AVAILABLE_LLMS = [
   "Claude",
-  "Mistral",
   "Google AI Overview",
   "ChatGPT",
   "Perplexity",
@@ -135,6 +134,7 @@ export interface AnalysisResults {
   selected_llms: string[];
   created_at: string;
   status: string;
+  message?: string;
   brand_scores: BrandScore[];
   share_of_voice: ShareOfVoice[];
   domain_citations: DomainCitation[];

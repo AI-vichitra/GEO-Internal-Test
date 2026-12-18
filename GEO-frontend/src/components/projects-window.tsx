@@ -58,6 +58,7 @@ const FRONTEND_PLAN_LIMITS: Record<string, { max_projects: number }> = {
     "growth plan": { max_projects: 5 },
     "custom plan": { max_projects: 10 },
     "pro plan": { max_projects: 10 },
+    "enterprise": { max_projects: 100 },
 };
 
 export function ProjectsWindow({ onSelectProject, onCreateProject }: ProjectsWindowProps) {

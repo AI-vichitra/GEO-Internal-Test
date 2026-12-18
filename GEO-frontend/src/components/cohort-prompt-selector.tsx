@@ -20,6 +20,7 @@ const FRONTEND_PROMPT_LIMITS: Record<string, { max_prompts_per_project: number }
   "growth plan": { max_prompts_per_project: 25 },
   "custom plan": { max_prompts_per_project: 50 },
   "pro plan": { max_prompts_per_project: 50 },
+  "enterprise": { max_prompts_per_project: 100 },
 };
 
 const ALL_LLMS = [

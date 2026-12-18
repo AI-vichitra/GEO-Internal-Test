@@ -3,6 +3,7 @@ __pycache__/
 *.pyc
 venv/
 .env
+.venv
 tool_usage_db.json
 *.txt
 !requirements.txt

@@ -1,6 +1,6 @@
 "use client";
 
-import { LogOut, Settings, User, HelpCircle } from "lucide-react";
+import { ShieldCheck, LogOut, Settings, User, HelpCircle } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/contexts/AuthContext";
 import {
@@ -19,7 +19,7 @@ import {
 
 export function UserProfileMenu() {
     const router = useRouter();
-    const { logout, email, subscription } = useAuth();
+    const { logout, email, subscription, isAdmin } = useAuth();
 
     const handleLogout = () => {
         logout();
@@ -68,6 +68,12 @@ export function UserProfileMenu() {
                 <DropdownMenuSeparator className="my-2 bg-gray-100" />
 
                 <DropdownMenuGroup>
+                    {isAdmin && (
+                        <DropdownMenuItem className="cursor-pointer gap-3 p-3 font-medium" onSelect={() => router.push("/admin")}>
+                            <ShieldCheck className="h-5 w-5 text-teal-600" />
+                            Admin Panel
+                        </DropdownMenuItem>
+                    )}
                     <DropdownMenuItem className="cursor-pointer gap-3 p-3 focus:bg-gray-50 rounded-md group">
                         <div className="p-2 bg-gray-50 rounded-full group-hover:bg-gray-100 transition-colors border border-transparent group-hover:border-gray-200">
                             <User className="h-4 w-4 text-gray-500 group-hover:text-teal-600" />

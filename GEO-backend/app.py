@@ -8,6 +8,7 @@ import logging
 import json
 from dotenv import load_dotenv
 import os
+import secrets
 import sys
 import asyncio
 
@@ -51,6 +52,8 @@ from services.database_manager import (
     get_monitored_competitors, get_project_dashboard_metrics,
     claim_due_projects, release_project_lock, record_daily_metrics
 )
+from services import admin
+from services.admin import admin_router, record_login, check_account
 from services.cron_security import verify_cron_request
 # Setup
 load_dotenv()
@@ -58,7 +61,10 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 # JWT Configuration
-JWT_SECRET = os.environ.get("JWT_SECRET", "your-secret-key-change-in-production")
+JWT_SECRET = os.getenv("JWT_SECRET")
+if not JWT_SECRET or JWT_SECRET == "your-secret-key-change-in-production":
+    logger.warning("JWT_SECRET missing or insecure. Sessions will expire on restart.")
+    JWT_SECRET = secrets.token_urlsafe(48)
 JWT_ALGORITHM = "HS256"
 JWT_EXPIRATION_HOURS = 24
 # Log presence (not value) to help debug invalid tokens in different environments
@@ -339,7 +345,7 @@ def verify_jwt_token(token: str) -> Optional[str]:
 
 from fastapi import Cookie
 
-def get_current_user(authorization: Optional[str] = Header(None), token_cookie: Optional[str] = Cookie(None)) -> str:
+def current_account(authorization: Optional[str] = Header(None), token_cookie: Optional[str] = Cookie(None)) -> dict:
     """Dependency to get current authenticated user. Accepts Authorization header or a 'token' cookie as fallback."""
     logger.info(f"Checking auth - Header present: {bool(authorization)}; Cookie token present: {bool(token_cookie)}")
 
@@ -383,7 +389,19 @@ def get_current_user(authorization: Optional[str] = Header(None), token_cookie: 
     if not user_id:
         raise HTTPException(status_code=401, detail="Invalid or expired token")
 
-    return user_id
+    try:
+        account = get_user_by_id(user_id)
+    except Exception:
+        raise HTTPException(503, "Account service unavailable")
+    return check_account(account)
+
+
+def get_current_user(account: dict = Depends(current_account)) -> str:
+    return account["id"]
+
+
+app.include_router(admin_router(current_account))
+
 
 def verify_session_owner(session_id: str, user_id: str) -> dict:
     """
@@ -443,7 +461,7 @@ async def signup(request: SignUpRequest):
         raise HTTPException(status_code=500, detail=f"Signup failed: {str(e)}")
 
 @app.post("/api/auth/login")
-async def login(request: LoginRequest):
+async def login(request: LoginRequest, http_request: Request):
     """Login user and return JWT token"""
     try:
         if not request.email or not request.password:
@@ -459,6 +477,7 @@ async def login(request: LoginRequest):
             raise HTTPException(status_code=401, detail="Invalid email or password")
         
         # Create JWT token
+        role = record_login(user, http_request)
         token = create_jwt_token(user['id'])
         
         # Fetch subscription status to return alongside token
@@ -469,6 +488,7 @@ async def login(request: LoginRequest):
             "user_id": user['id'],
             "email": user['email'],
             "token": token,
+            "role": role,
             "subscription": sub_status,
             "message": "Login successful"
         }
@@ -480,7 +500,7 @@ async def login(request: LoginRequest):
         raise HTTPException(status_code=500, detail=f"Login failed: {str(e)}")
 
 @app.post("/api/auth/google")
-async def google_auth(request: GoogleAuthRequest):
+async def google_auth(request: GoogleAuthRequest, http_request: Request):
     """Verify Google token and login/signup user"""
     try:
         # Verify the Google token
@@ -520,6 +540,7 @@ async def google_auth(request: GoogleAuthRequest):
             user = {"id": user_id, "email": email}
         
         # Create JWT token
+        role = record_login(user, http_request)
         token = create_jwt_token(user['id'])
 
         # Fetch subscription status to return alongside token
@@ -530,6 +551,7 @@ async def google_auth(request: GoogleAuthRequest):
             "user_id": user['id'],
             "email": user['email'],
             "token": token,
+            "role": role,
             "subscription": sub_status,
             "message": "Google Login successful"
         }
@@ -542,20 +564,11 @@ async def google_auth(request: GoogleAuthRequest):
 
 
 @app.get("/api/auth/me")
-async def get_current_user_info(user_id: str = Depends(get_current_user)):
-    """Get current user information"""
-    try:
-        user = get_user_by_id(user_id)
-        if not user:
-            raise HTTPException(status_code=404, detail="User not found")
-        
-        return {
-            "status": "success",
-            "user": user
-        }
-    except Exception as e:
-        logger.error(f"Error getting user info: {str(e)}")
-        raise HTTPException(status_code=500, detail="Failed to retrieve user info")
+def get_current_user_info(request: Request, account: dict = Depends(current_account)):
+    if admin.demo is not None:
+        account = {**account, "role": "admin" if admin.demo_allowed(request, account) else "user"}
+    return {"status": "success", "user": account}
+
 
 from fastapi import Request
 from fastapi.responses import JSONResponse
@@ -576,9 +589,7 @@ async def get_current_user_info_alias(request: Request):
         if not user_id:
             return JSONResponse(status_code=200, content={"status": "not_logged_in", "user": None})
             
-        user = get_user_by_id(user_id)
-        if not user:
-            return JSONResponse(status_code=200, content={"status": "not_logged_in", "user": None})
+        user = check_account(get_user_by_id(user_id))
             
         return {"status": "success", "user": user}
     except Exception:
@@ -2725,7 +2736,7 @@ if __name__ == "__main__":
     import uvicorn
     
     # Dynamic configuration with production defaults
-    host = os.environ.get("BACKEND_HOST", "0.0.0.0")
+    host = "127.0.0.1" if admin.demo is not None else os.environ.get("BACKEND_HOST", "0.0.0.0")
     port = int(os.environ.get("BACKEND_PORT", 8000))
     is_reload = os.environ.get("RELOAD", "True").lower() == "true"
 

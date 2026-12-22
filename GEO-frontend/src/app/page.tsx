@@ -9,11 +9,14 @@ import { LogIn } from "lucide-react";
 import Link from "next/link";
 
 export default function Home() {
-  const { isAuthenticated, subscription } = useAuth();
+  const { isAuthenticated, subscription, isAdmin, isLoading } = useAuth();
   const router = useRouter();
 
   const handleGetStarted = () => {
-    if (isAuthenticated) {
+    if (isLoading) return;
+    if (isAdmin) {
+      router.push("/admin");
+    } else if (isAuthenticated) {
       // Paid users go directly to their workspace; unpaid go to pricing.
       router.push(subscription.is_active ? "/dashboard" : "/pricing");
     } else {
@@ -35,7 +38,10 @@ export default function Home() {
         />
       </div>
       <div className="flex items-center gap-4">
-        {isAuthenticated && (
+        {isAdmin && (
+          <Link href="/admin" className="text-sm font-medium">Admin Panel</Link>
+        )}
+        {isAuthenticated && (!isAdmin || subscription.is_active) && (
           <Link href="/dashboard">
             <Button variant="ghost">Dashboard</Button>
           </Link>

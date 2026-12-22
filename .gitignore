@@ -11,8 +11,9 @@ __pycache__/
 .Python
 env/
 venv/
-GEO-backend/venv/
+GEO-backend/.venv/
 GEO-backend/__pycache__/
+
 
 # Environment variables (CRITICAL)
 .env

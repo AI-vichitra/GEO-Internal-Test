@@ -33,6 +33,15 @@ supabase: Client = create_client(
     options=ClientOptions(httpx_client=_httpx_client)
 )
 
+# Keep elevated access scoped to account operations.
+_account_key = os.getenv("SUPABASE_SECRET_KEY")
+if _account_key and (_account_key.startswith("sb_publishable_") or _account_key == SUPABASE_KEY):
+    raise ValueError("Use a separate backend-only Supabase secret key for account operations")
+admin_enabled = bool(_account_key)
+users_db = create_client(
+    SUPABASE_URL, _account_key, options=ClientOptions(httpx_client=httpx.Client(http2=False, timeout=30.0))
+) if admin_enabled else supabase
+
 # --- STATUS MANAGEMENT (The Fix for Global Variable Issue) ---
 
 def update_session_status(session_id: str, status: str = None, progress: int = None, step: str = None, error: str = None):
@@ -1327,7 +1336,7 @@ def signup_user(email: str, password_hash: str) -> Optional[str]:
             'updated_at': datetime.now().isoformat()
         }
         
-        response = supabase.table('users').insert(data).execute()
+        response = users_db.table('users').insert(data).execute()
         user_id = response.data[0]['id'] if response.data else None
         
         if user_id:
@@ -1341,7 +1350,7 @@ def signup_user(email: str, password_hash: str) -> Optional[str]:
 
 def get_user_by_email(email: str) -> Optional[Dict[str, Any]]:
     try:
-        response = supabase.table('users').select('*').eq('email', email).execute()
+        response = users_db.table('users').select('*').eq('email', email).execute()
         return response.data[0] if response.data else None
     except Exception as e:
         logger.error(f"Error retrieving user: {str(e)}")
@@ -1350,13 +1359,14 @@ def get_user_by_email(email: str) -> Optional[Dict[str, Any]]:
 
 def get_user_by_id(user_id: str) -> Optional[Dict[str, Any]]:
     try:
-        response = supabase.table('users').select(
+        response = users_db.table('users').select(
             'id, email, created_at, subscription_plan, subscription_status, subscription_start, subscription_end, billing_cycle'
+            + (', role, is_active' if admin_enabled else '')
         ).eq('id', user_id).execute()
         return response.data[0] if response.data else None
     except Exception as e:
         logger.error(f"Error retrieving user: {str(e)}")
-        return None
+        raise
 
 
 def activate_user_subscription(user_id: str, plan_name: str, billing_cycle: str, razorpay_payment_id: str) -> bool:
@@ -1370,7 +1380,7 @@ def activate_user_subscription(user_id: str, plan_name: str, billing_cycle: str,
         days = 365 if billing_cycle.lower() == "yearly" else 30
         subscription_end = (now + timedelta(days=days)).isoformat()
 
-        supabase.table('users').update({
+        users_db.table('users').update({
             'subscription_plan': plan_name,
             'subscription_status': 'active',
             'subscription_start': now.isoformat(),
@@ -1428,7 +1438,7 @@ def get_subscription_status(user_id: str) -> Dict[str, Any]:
     """
     try:
         from datetime import timezone
-        response = supabase.table('users').select(
+        response = users_db.table('users').select(
             'subscription_plan, subscription_status, subscription_start, subscription_end, billing_cycle'
         ).eq('id', user_id).execute()
 

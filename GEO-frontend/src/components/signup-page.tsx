@@ -8,7 +8,7 @@ import { GoogleLogin, CredentialResponse } from "@react-oauth/google";
 import Link from "next/link";
 
 interface SignupPageProps {
-  onSuccess: (token: string, userId: string) => void;
+  onSuccess: (token: string, userId: string, role?: string) => void;
 }
 
 export function SignupPage({ onSuccess }: SignupPageProps) {
@@ -89,8 +89,8 @@ export function SignupPage({ onSuccess }: SignupPageProps) {
           : "Logged in successfully.",
       });
 
-      login(data.token, data.user_id, data.email, data.subscription);
-      onSuccess(data.token, data.user_id);
+      login(data.token, data.user_id, data.email, data.subscription, data.role);
+      onSuccess(data.token, data.user_id, data.role);
     } catch (err: any) {
       setError(err.message || "An error occurred during authentication");
       toast({
@@ -138,8 +138,8 @@ export function SignupPage({ onSuccess }: SignupPageProps) {
         description: "Logged in with Google successfully.",
       });
 
-      login(data.token, data.user_id, data.email, data.subscription);
-      onSuccess(data.token, data.user_id);
+      login(data.token, data.user_id, data.email, data.subscription, data.role);
+      onSuccess(data.token, data.user_id, data.role);
     } catch (err: any) {
       setError(err.message || "Google authentication failed");
       toast({

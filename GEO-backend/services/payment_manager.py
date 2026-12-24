@@ -51,7 +51,7 @@ class PaymentManager:
         if not self.client:
             logger.error("Razorpay client not initialized")
             return False
-            
+
         try:
             params_dict = {
                 'razorpay_order_id': order_id,
@@ -64,6 +64,18 @@ class PaymentManager:
         except Exception as e:
             logger.error(f"Razorpay signature verification failed: {str(e)}")
             return False
+
+    def get_captured_payment(self, order_id: str, payment_id: str) -> Dict[str, Any]:
+        """Fetch payment data from Razorpay after callback verification."""
+        if not self.client:
+            raise RuntimeError('Payment provider is not configured')
+        payment = self.client.payment.fetch(payment_id)
+        if payment.get('id') != payment_id or payment.get('order_id') != order_id or payment.get('status') != 'captured':
+            raise ValueError('Payment is not a captured payment for this order')
+        amount, currency = payment.get('amount'), payment.get('currency')
+        if isinstance(amount, bool) or not isinstance(amount, int) or amount < 0 or not isinstance(currency, str) or len(currency) != 3 or not currency.isalpha():
+            raise ValueError('Payment amount or currency is invalid')
+        return {'amount': amount, 'currency': currency.upper()}
 
 # Global instance
 payment_manager = PaymentManager()

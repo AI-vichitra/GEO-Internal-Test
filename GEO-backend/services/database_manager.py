@@ -1395,7 +1395,9 @@ def save_payment_transaction(
     razorpay_signature: str,
     plan_name: str,
     billing_cycle: str,
-    subscription_end: str
+    subscription_end: str,
+    amount: int,
+    currency: str
 ) -> bool:
     """
     Saves an immutable audit record to the payment_transactions table.
@@ -1412,6 +1414,8 @@ def save_payment_transaction(
             'billing_cycle': billing_cycle,
             'status': 'verified',
             'subscription_end': subscription_end,
+            'amount': amount,
+            'currency': currency,
         }).execute()
         logger.info(f"✅ Payment transaction saved for user {user_id}, payment {razorpay_payment_id}")
         return True

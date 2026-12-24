@@ -180,6 +180,8 @@ app = FastAPI(
     description="Backend API for brand visibility analysis",
     version="1.0.0"
 )
+from services.admin_portal import router as admin_router
+app.include_router(admin_router)
 # ============= CORS MIDDLEWARE =============
 origins = [
     "http://geocc.duckdns.org",
@@ -655,6 +657,12 @@ async def verify_razorpay_payment(request: RazorpayVerifyRequest):
             logger.warning(f"❌ Invalid Razorpay signature for order {request.razorpay_order_id}")
             raise HTTPException(status_code=400, detail="Invalid payment signature")
 
+        try:
+            payment_details = payment_manager.get_captured_payment(request.razorpay_order_id, request.razorpay_payment_id)
+        except Exception:
+            logger.exception("Could not confirm captured payment")
+            raise HTTPException(status_code=503, detail="Could not confirm captured payment; retry later")
+
         # ── 2. User Guard ─────────────────────────────────────────────────────
         user = get_user_by_id(request.user_id)
         if not user:
@@ -679,6 +687,8 @@ async def verify_razorpay_payment(request: RazorpayVerifyRequest):
                 plan_name=request.plan_name,
                 billing_cycle=request.billing_cycle,
                 subscription_end=subscription_end_iso,
+                amount=payment_details['amount'],
+                currency=payment_details['currency'],
             )
         except Exception as audit_err:
             # If the payment_id already exists it's a replay attack / accidental retry
@@ -686,8 +696,8 @@ async def verify_razorpay_payment(request: RazorpayVerifyRequest):
             if 'unique' in err_str or 'duplicate' in err_str:
                 logger.warning(f"⚠️ Duplicate payment attempt blocked: {request.razorpay_payment_id}")
                 raise HTTPException(status_code=409, detail="This payment has already been processed")
-            # If the payment_transactions table doesn't exist yet, log a warning but proceed
-            logger.warning(f"⚠️ Could not save payment_transaction (table may be missing): {audit_err}")
+            logger.error("Could not save payment transaction")
+            raise HTTPException(status_code=503, detail="Could not record payment; retry later")
 
         # ── 5. Activate Subscription ──────────────────────────────────────────
         activated = activate_user_subscription(
@@ -830,7 +840,7 @@ async def run_analysis(request: AnalysisRequest, background_tasks: BackgroundTas
     try:
         # ─── Plan Limit Enforcement ───
         sub_status = get_subscription_status(user_id)
-        raw_plan = sub_status.get("subscription_plan", "free") if sub_status else "free"
+        raw_plan = sub_status.get("subscription_plan", "free") if sub_status and sub_status.get("is_active") else "free"
         plan_name = raw_plan.lower() if raw_plan else "free"
         limits = PLAN_LIMITS.get(plan_name, PLAN_LIMITS["free"])
 
@@ -1492,7 +1502,7 @@ async def execute_selected_prompts(
         # ── 1. Plan-Based Limit Enforcement ────────────────────────────────
         session_user_id = session_metadata.get('user_id') or user_id
         sub_status = get_subscription_status(session_user_id) if session_user_id else None
-        raw_plan = sub_status.get("subscription_plan", "free") if sub_status else "free"
+        raw_plan = sub_status.get("subscription_plan", "free") if sub_status and sub_status.get("is_active") else "free"
         plan_name = raw_plan.lower() if raw_plan else "free"
         limits = PLAN_LIMITS.get(plan_name, PLAN_LIMITS["free"])
         max_prompts = limits.get("max_prompts_per_project", 5)
@@ -1670,7 +1680,7 @@ async def validate_selection(
         
         # ─── Plan-Based Validation ───
         sub_status = get_subscription_status(session_user_id) if session_user_id else None
-        raw_plan = sub_status.get("subscription_plan", "free") if sub_status else "free"
+        raw_plan = sub_status.get("subscription_plan", "free") if sub_status and sub_status.get("is_active") else "free"
         plan_name = raw_plan.lower() if raw_plan else "free"
         limits = PLAN_LIMITS.get(plan_name, PLAN_LIMITS["free"])
         max_prompts = limits.get("max_prompts_per_project", 5)

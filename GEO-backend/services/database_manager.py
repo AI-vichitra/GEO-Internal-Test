@@ -11,6 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from supabase import create_client, Client
 from supabase.client import ClientOptions
 from dotenv import load_dotenv
+from services.plan_limits import custom_project_quota
 
 load_dotenv()
 
@@ -1433,7 +1434,7 @@ def get_subscription_status(user_id: str) -> Dict[str, Any]:
     try:
         from datetime import timezone
         response = supabase.table('users').select(
-            'subscription_plan, subscription_status, subscription_start, subscription_end, billing_cycle'
+            'subscription_plan, subscription_status, subscription_start, subscription_end, billing_cycle, custom_project_limit'
         ).eq('id', user_id).execute()
 
         if not response.data:
@@ -1461,6 +1462,7 @@ def get_subscription_status(user_id: str) -> Dict[str, Any]:
             "subscription_start": user.get('subscription_start'),
             "subscription_end": sub_end_str,
             "billing_cycle": user.get('billing_cycle'),
+            "project_limit": custom_project_quota(user.get('subscription_plan'), is_active, user.get('custom_project_limit')),
         }
     except Exception as e:
         logger.error(f"Error getting subscription status for user {user_id}: {str(e)}")
@@ -1571,6 +1573,8 @@ def create_project(user_id: str, name: str, website_url: Optional[str] = None,
         response = supabase.table('projects').insert(data).execute()
         return response.data[0] if response.data else None
     except Exception as e:
+        if getattr(e, "code", None) == "PT403":
+            raise
         logger.error(f"Error creating project: {str(e)}")
         return None
 

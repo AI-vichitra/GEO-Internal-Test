@@ -7,8 +7,9 @@ from typing import Optional
 import bcrypt
 import jwt
 from fastapi import APIRouter, Depends, Header, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, conint
 from services.database_manager import supabase
+from services.plan_limits import PLAN_LIMITS, custom_project_quota
 
 router = APIRouter(prefix='/api/admin', tags=['admin'])
 
@@ -16,11 +17,16 @@ class Login(BaseModel):
     username: str
     password: str
 
+ProjectLimit = conint(strict=True, ge=1, le=2147483647)
+
+
 class Change(BaseModel):
     plan: str
     expiry: Optional[datetime] = None
     expected_plan: Optional[str] = None
     expected_expiry: Optional[datetime] = None
+    custom_project_limit: Optional[ProjectLimit] = None
+    expected_custom_project_limit: Optional[ProjectLimit] = None
 
 class DeleteUser(BaseModel):
     confirmation_email: str
@@ -79,7 +85,7 @@ def effective(user):
 @router.get('/data')
 def data(actor: str = Depends(authorize)):
     try:
-        users = all_rows('users', 'id,email,created_at,subscription_plan,subscription_status,subscription_end')
+        users = all_rows('users', 'id,email,created_at,subscription_plan,subscription_status,subscription_end,custom_project_limit')
         projects = all_rows('projects', 'id,user_id,is_active')
         audit = supabase.table('admin_audit_log').select('actor,affected_user,action,previous_values,new_values,created_at').order('created_at', desc=True).limit(20).execute().data or []
         for user in users:
@@ -87,6 +93,10 @@ def data(actor: str = Depends(authorize)):
             user['project_count'] = len(owned)
             user['scheduled_count'] = sum(bool(p.get('is_active')) for p in owned)
             user['effective_status'] = effective(user)
+            effective_plan = (user.get('subscription_plan') or 'free').lower() if user['effective_status'] == 'active' else 'free'
+            custom_limit = custom_project_quota(user.get('subscription_plan'), user['effective_status'] == 'active',
+                                               user.get('custom_project_limit'))
+            user['project_limit'] = custom_limit if custom_limit is not None else PLAN_LIMITS.get(effective_plan, PLAN_LIMITS['free'])['max_projects']
         return {'users': users, 'project_count': len(projects), 'active_subscriptions': sum(u['effective_status'] == 'active' for u in users), 'audit': audit}
     except Exception:
         raise HTTPException(503, 'Unable to load admin data')
@@ -95,7 +105,24 @@ def data(actor: str = Depends(authorize)):
 def payments(actor: str = Depends(authorize)):
     try:
         rows = all_rows('payment_transactions', 'id,user_id,user_email,razorpay_order_id,razorpay_payment_id,plan_name,billing_cycle,status,created_at,amount,currency')
-        return {'payments': [row for row in rows if row.get('status') == 'verified']}
+        users = all_rows('users', 'id,subscription_plan,subscription_end')
+        audit = all_rows('admin_audit_log', 'id,affected_user,action,new_values,created_at')
+        latest = {}
+        for entry in sorted(audit, key=lambda e: (e.get('created_at') or '', e['id']), reverse=True):
+            if entry.get('action') == 'subscription_changed':
+                latest.setdefault(entry['affected_user'], entry)
+        def same_time(a, b):
+            if not a or not b:
+                return not a and not b
+            try:
+                return datetime.fromisoformat(a.replace('Z', '+00:00')) == datetime.fromisoformat(b.replace('Z', '+00:00'))
+            except (ValueError, TypeError, AttributeError):
+                return False
+        assigned = {u['id']: latest[u['id']].get('created_at') for u in users if u['id'] in latest
+                    and (latest[u['id']].get('new_values') or {}).get('plan') == u.get('subscription_plan')
+                    and same_time((latest[u['id']].get('new_values') or {}).get('expiry'), u.get('subscription_end'))}
+        return {'payments': [row for row in rows if row.get('status') == 'verified'],
+                'admin_assigned_user_ids': list(assigned), 'admin_assignment_dates': assigned}
     except Exception:
         raise HTTPException(503, 'Unable to load payments')
 
@@ -169,8 +196,19 @@ def change(user_id: str, body: Change, actor: str = Depends(authorize)):
         raise HTTPException(422, 'Free plans must have no expiry; paid plans require one')
     if body.expiry and body.expiry.tzinfo is None:
         raise HTTPException(422, 'Expiry must include a timezone')
+    if body.plan != 'custom' and body.custom_project_limit is not None:
+        raise HTTPException(422, 'Project limit can only be set for Custom')
     try:
-        supabase.rpc('admin_set_subscription', {'p_user_id': user_id, 'p_actor': actor, 'p_plan': body.plan, 'p_end': body.expiry.isoformat() if body.expiry else None, 'p_expected_plan': body.expected_plan, 'p_expected_end': body.expected_expiry.isoformat() if body.expected_expiry else None}).execute()
+        supabase.rpc('admin_set_subscription', {
+            'p_user_id': user_id,
+            'p_actor': actor,
+            'p_plan': body.plan + ' plan' if body.plan in ('lite', 'growth', 'custom', 'pro') else body.plan,
+            'p_end': body.expiry.isoformat() if body.expiry else None,
+            'p_expected_plan': body.expected_plan,
+            'p_expected_end': body.expected_expiry.isoformat() if body.expected_expiry else None,
+            'p_custom_limit': body.custom_project_limit,
+            'p_expected_custom_limit': body.expected_custom_project_limit,
+        }).execute()
         return {'ok': True}
     except Exception as exc:
         if 'Subscription changed' in str(exc):

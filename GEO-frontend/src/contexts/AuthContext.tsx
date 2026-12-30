@@ -13,6 +13,7 @@ interface SubscriptionStatus {
   subscription_start: string | null;
   subscription_end: string | null;
   billing_cycle: string | null;
+  project_limit?: number | null;
 }
 
 const DEFAULT_SUBSCRIPTION: SubscriptionStatus = {

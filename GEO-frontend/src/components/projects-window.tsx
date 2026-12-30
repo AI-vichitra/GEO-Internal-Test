@@ -1,4 +1,5 @@
 "use client";
+import { getFrontendProjectLimit } from "@/lib/project-plan-limits";
 
 import { useState, useEffect, useCallback } from "react";
 import { Plus, Layout, Calendar, Globe, Briefcase, ChevronRight, Search, Trash2, CalendarClock, Clock } from "lucide-react";
@@ -52,13 +53,7 @@ interface ProjectsWindowProps {
     onCreateProject: () => void;
 }
 
-const FRONTEND_PLAN_LIMITS: Record<string, { max_projects: number }> = {
-    "free": { max_projects: 1 },
-    "lite plan": { max_projects: 3 },
-    "growth plan": { max_projects: 5 },
-    "custom plan": { max_projects: 10 },
-    "pro plan": { max_projects: 10 },
-};
+
 
 export function ProjectsWindow({ onSelectProject, onCreateProject }: ProjectsWindowProps) {
     const { subscription } = useAuth();
@@ -74,9 +69,10 @@ export function ProjectsWindow({ onSelectProject, onCreateProject }: ProjectsWin
         saved: boolean;
     }>>({});
 
-    const planName = subscription.subscription_plan?.toLowerCase() || "free";
-    const limits = FRONTEND_PLAN_LIMITS[planName] || FRONTEND_PLAN_LIMITS["free"];
-    const isLimitReached = projects.length >= limits.max_projects;
+    const rawPlanName = subscription.subscription_plan?.toLowerCase() || "free";
+    const planName = ["lite", "growth", "custom", "pro"].includes(rawPlanName) ? `${rawPlanName} plan` : rawPlanName;
+    const projectLimit = subscription.project_limit ?? getFrontendProjectLimit(planName);
+    const isLimitReached = projects.length >= projectLimit;
 
     useEffect(() => {
         fetchProjects();
@@ -193,7 +189,7 @@ export function ProjectsWindow({ onSelectProject, onCreateProject }: ProjectsWin
                     {isLimitReached && (
                         <div className="hidden md:flex flex-col items-end mr-2">
                             <Badge variant="outline" className="text-amber-600 border-amber-200 bg-amber-50 rounded-md py-0.5">
-                                {planName.toUpperCase()} Limit: {projects.length}/{limits.max_projects} used
+                                {planName.toUpperCase()} Limit: {projects.length}/{projectLimit} used
                             </Badge>
                             <p className="text-[10px] text-gray-400 mt-1">Upgrade to add more</p>
                         </div>

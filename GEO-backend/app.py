@@ -78,18 +78,7 @@ init_database()
 # ============= PRICING & PLAN LIMITS =============
 # Enforces project and prompt limits based on the user's current subscription.
 # Map for subscription_plan -> { limits }
-PLAN_LIMITS = {
-    "free": {"max_projects": 1, "max_prompts_per_project": 5, "max_competitors": 10},
-    "lite plan": {"max_projects": 10, "max_prompts_per_project": 30, "max_competitors": 10},
-    "growth plan": {"max_projects": 10, "max_prompts_per_project": 30, "max_competitors": 10},
-    "custom plan": {"max_projects": 20, "max_prompts_per_project": 50, "max_competitors": 10},
-    "pro plan": {"max_projects": 20, "max_prompts_per_project": 50, "max_competitors": 10},
-    "enterprise": {"max_projects": 100, "max_prompts_per_project": 100, "max_competitors": 10},
-    "lite": {"max_projects": 10, "max_prompts_per_project": 30, "max_competitors": 10},
-    "growth": {"max_projects": 10, "max_prompts_per_project": 30, "max_competitors": 10},
-    "custom": {"max_projects": 20, "max_prompts_per_project": 50, "max_competitors": 10},
-    "pro": {"max_projects": 20, "max_prompts_per_project": 50, "max_competitors": 10}
-}
+from services.plan_limits import PLAN_LIMITS
 
 
 
@@ -843,6 +832,7 @@ async def run_analysis(request: AnalysisRequest, background_tasks: BackgroundTas
         raw_plan = sub_status.get("subscription_plan", "free") if sub_status and sub_status.get("is_active") else "free"
         plan_name = raw_plan.lower() if raw_plan else "free"
         limits = PLAN_LIMITS.get(plan_name, PLAN_LIMITS["free"])
+        project_limit = sub_status.get("project_limit") or limits["max_projects"]
 
         # If project_id is missing, this is a new brand/project analysis
         if not request.project_id:
@@ -850,10 +840,10 @@ async def run_analysis(request: AnalysisRequest, background_tasks: BackgroundTas
             # Check if a project with this name already exists (case-insensitive)
             brand_exists = any(p['name'].lower() == request.brand_name.lower() for p in existing_projects)
             
-            if not brand_exists and len(existing_projects) >= limits["max_projects"]:
+            if not brand_exists and len(existing_projects) >= project_limit:
                 raise HTTPException(
                     status_code=403,
-                    detail=f"Project limit reached for your {plan_name.capitalize()} ({limits['max_projects']} max). Please upgrade or delete an existing project."
+                    detail=f"Project limit reached for your {plan_name.capitalize()} ({project_limit} max). Please upgrade or delete an existing project."
                 )
 
         custom_keywords = None
@@ -1218,13 +1208,14 @@ async def create_new_project(request: ProjectCreateRequest, user_id: str = Depen
             plan_name = raw_plan.lower() if raw_plan else "free"
             
         limits = PLAN_LIMITS.get(plan_name, PLAN_LIMITS["free"])
+        project_limit = sub_status.get("project_limit") or limits["max_projects"]
         
         # Check existing project count
         existing_projects = get_user_projects(user_id)
-        if len(existing_projects) >= limits["max_projects"]:
+        if len(existing_projects) >= project_limit:
             raise HTTPException(
                 status_code=403,
-                detail=f"Project limit reached for your {plan_name.capitalize()}. (Max: {limits['max_projects']})"
+                detail=f"Project limit reached for your {plan_name.capitalize()}. (Max: {project_limit})"
             )
             
         # Check initial prompts count
@@ -1246,14 +1237,20 @@ async def create_new_project(request: ProjectCreateRequest, user_id: str = Depen
 
         # ─── 2. Creation ───────────────────────────────────────────────────
         # 1. Create the project
-        project = create_project(
-            user_id=user_id,
-            name=request.name,
-            website_url=request.website_url,
-            industry=request.industry,
-            update_frequency=request.update_frequency
-        )
+        try:
+            project = create_project(
+                user_id=user_id,
+                name=request.name,
+                website_url=request.website_url,
+                industry=request.industry,
+                update_frequency=request.update_frequency
+            )
         
+        except Exception as exc:
+            if getattr(exc, "code", None) == "PT403":
+                raise HTTPException(403, exc.message) from exc
+            raise
+
         if not project:
             raise HTTPException(status_code=500, detail="Failed to create project")
         
@@ -1272,6 +1269,8 @@ async def create_new_project(request: ProjectCreateRequest, user_id: str = Depen
             "message": "Project created successfully",
             "project": project
         }
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error creating project: {str(e)}")
         raise HTTPException(status_code=500, detail=str(e))

@@ -62,7 +62,8 @@ export function DashboardPromptManager({
   const { toast } = useToast();
   const { subscription } = useAuth();
 
-  const planName = subscription.subscription_plan?.toLowerCase() || "free";
+  const rawPlanName = subscription.subscription_plan?.toLowerCase() || "free";
+    const planName = ["lite", "growth", "custom", "pro"].includes(rawPlanName) ? `${rawPlanName} plan` : rawPlanName;
   const limits = FRONTEND_PROMPT_LIMITS[planName] || FRONTEND_PROMPT_LIMITS["free"];
 
   const MAX_SELECTION = limits.max_prompts_per_project;

@@ -63,7 +63,8 @@ export function CohortPromptSelector({
   const { subscription } = useAuth();
   const queryClient = useQueryClient();
 
-  const planName = subscription.subscription_plan?.toLowerCase() || "free";
+  const rawPlanName = subscription.subscription_plan?.toLowerCase() || "free";
+    const planName = ["lite", "growth", "custom", "pro"].includes(rawPlanName) ? `${rawPlanName} plan` : rawPlanName;
   const limits = FRONTEND_PROMPT_LIMITS[planName] || FRONTEND_PROMPT_LIMITS["free"];
 
   // Global project-wide limit
